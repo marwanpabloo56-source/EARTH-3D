@@ -1,5 +1,6 @@
 import * as THREE from './three.module.min.js';
 import { CATEGORIES, MARKERS } from './data.js';
+import { LAYER_DEFS, buildLayerCanvas, loadRings } from './layers.js';
 
 const DEG = Math.PI / 180;
 const CAT = Object.fromEntries(CATEGORIES.map(c => [c.id, c]));
@@ -335,6 +336,68 @@ function buildGrid() {
   })));
 }
 
+
+/* ------------------------------------------------------------------ */
+/*  طبقات المنهج (مناخ / نبات / سكان / موارد / توقيت)                  */
+/* ------------------------------------------------------------------ */
+const layerHolder = new THREE.Group();
+globe.add(layerHolder);
+let layerMesh = null, layerId = null;
+
+const curPanel = document.getElementById('curriculum');
+const curList = document.getElementById('cur-list');
+const curLegend = document.getElementById('cur-legend');
+const btnCur = document.getElementById('btn-curriculum');
+
+for (const d of LAYER_DEFS) {
+  const b = document.createElement('button');
+  b.className = 'cur-btn'; b.dataset.id = d.id; b.textContent = d.name;
+  b.addEventListener('click', () => setLayer(layerId === d.id ? null : d.id));
+  curList.appendChild(b);
+}
+
+function setLayer(id) {
+  if (layerMesh) {
+    layerHolder.remove(layerMesh);
+    layerMesh.geometry.dispose();
+    if (layerMesh.material.map) layerMesh.material.map.dispose();
+    layerMesh.material.dispose();
+    layerMesh = null;
+  }
+  layerId = id;
+  for (const b of curList.children) b.classList.toggle('on', b.dataset.id === id);
+  btnCur.classList.toggle('on', !!id);
+  if (!id) { curLegend.hidden = true; curLegend.innerHTML = ''; return; }
+  const def = LAYER_DEFS.find(d => d.id === id);
+  if (!window.__rings) {
+    loadRings().then(() => { if (layerId === id) setLayer(id); }).catch(() => {});
+    curLegend.innerHTML = '<span class="leg">جاري التحميل…</span>';
+    curLegend.hidden = false;
+    return;
+  }
+  const cv = buildLayerCanvas(id);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.66, depthWrite: false });
+  layerMesh = new THREE.Mesh(new THREE.SphereGeometry(1.05, 96, 64), mat);
+  layerMesh.renderOrder = 2;
+  layerHolder.add(layerMesh);
+  curLegend.innerHTML = def.legend.map(l => '<span class="leg"><i style="background:' + l.c + '"></i>' + l.t + '</span>').join('');
+  curLegend.hidden = false;
+}
+
+btnCur.addEventListener('click', () => {
+  const open = curPanel.hidden;
+  curPanel.hidden = !open;
+  btnCur.classList.toggle('on', open || !!layerId);
+});
+document.getElementById('cur-close').addEventListener('click', () => {
+  curPanel.hidden = true;
+  btnCur.classList.toggle('on', !!layerId);
+});
+loadRings().catch(() => {});
+
 /* ------------------------------------------------------------------ */
 /*  markers                                                            */
 /* ------------------------------------------------------------------ */
@@ -395,6 +458,55 @@ function reprojectMarkers() {
     m.core.position.copy(p); m.ring.position.copy(p); m.glow.position.copy(p); m.hit.position.copy(p);
   }
 }
+
+/* ------------------------------------------------------------------ */
+/*  country names                                                      */
+/* ------------------------------------------------------------------ */
+const countryLayer = document.getElementById('labels');
+const countryEls = [];
+const SHORT = {
+  'الجمهورية العربية السورية': 'سوريا',
+  'جمهورية مصر العربية': 'مصر',
+  'الجماهيرية العربية الليبية الشعبية الاشتراكية': 'ليبيا',
+  'الجمهورية الجزائرية الديمقراطية الشعبية': 'الجزائر',
+  'المملكة المغربية': 'المغرب',
+  'الجمهورية التونسية': 'تونس',
+  'المملكة العربية السعودية': 'السعودية',
+  'الإمارات العربية المتحدة': 'الإمارات',
+  'الولايات المتحدة الأمريكية': 'الولايات المتحدة',
+  'المملكة المتحدة': 'بريطانيا',
+  'الاتحاد الروسي': 'روسيا',
+  'جمهورية الصين الشعبية': 'الصين',
+  'جمهورية الهند': 'الهند',
+  'جمهورية إيران الإسلامية': 'إيران',
+  'جمهورية باكستان الإسلامية': 'باكستان',
+  'جمهورية تركيا': 'تركيا',
+  'جمهورية العراق': 'العراق',
+  'جمهورية السودان': 'السودان',
+  'جمهورية الكونغو الديمقراطية': 'الكونغو الديمقراطية',
+  'جمهورية جنوب أفريقيا': 'جنوب أفريقيا',
+  'جمهورية كوريا': 'كوريا الجنوبية',
+  'جمهورية إندونيسيا': 'إندونيسيا',
+  'المملكة الأردنية الهاشمية': 'الأردن',
+  'جمهورية كولومبيا': 'كولومبيا',
+  'الجمهورية الأرجنتينية': 'الأرجنتين',
+  'الجمهورية المكسيكية المتحدة': 'المكسيك',
+  'جمهورية كازاخستان': 'كازاخستان',
+  'الجمهورية الفيدرالية الديمقراطية لإثيوبيا': 'إثيوبيا'
+};
+let countriesOn = true;
+
+fetch('countries.json').then(r => r.json()).then(list => {
+  for (const c of list) {
+    const el = document.createElement('div');
+    el.className = 'clabel';
+    el.textContent = SHORT[c.n] || c.n;
+    countryLayer.appendChild(el);
+    const rec = { ...c, el, v: latLonToVec3(c.lat, c.lon, 1.02), hw: 40 };
+    countryEls.push(rec);
+    requestAnimationFrame(() => { rec.hw = el.offsetWidth || 40; });
+  }
+}).catch(() => {});
 
 /* ------------------------------------------------------------------ */
 /*  camera state & controls                                            */
@@ -579,6 +691,11 @@ for (const c of CATEGORIES) {
   chipsEl.appendChild(b);
 }
 
+document.getElementById('btn-countries').addEventListener('click', (e) => {
+  countriesOn = !countriesOn;
+  e.currentTarget.classList.toggle('on', countriesOn);
+});
+
 document.getElementById('btn-grid').addEventListener('click', (e) => {
   gridGroup.visible = !gridGroup.visible;
   e.currentTarget.classList.toggle('on', gridGroup.visible);
@@ -659,6 +776,32 @@ function updateMarkers(dt, t) {
   }
 }
 
+const placedLabels = [];
+function updateCountryLabels() {
+  const w = window.innerWidth, h = window.innerHeight;
+  const show = countriesOn && st.dist < 11;
+  const maxRank = st.dist > 6 ? 3 : (st.dist > 4 ? 4 : (st.dist > 2.6 ? 3 : 2));
+  placedLabels.length = 0;
+  for (const c of countryEls) {
+    const facing = c.v.clone().normalize().dot(camDir);
+    if (!show || facing < 0.26 || c.r > maxRank) { c.el.classList.remove('on'); continue; }
+    tmp.copy(c.v).project(camera);
+    if (tmp.z > 1) { c.el.classList.remove('on'); continue; }
+    const x = (tmp.x * 0.5 + 0.5) * w, y = (-tmp.y * 0.5 + 0.5) * h;
+    if (x < 34 || x > w - 34 || y < 96 || y > h - 120) { c.el.classList.remove('on'); continue; }
+    const hw = (c.hw || 30) * 0.5 + 5, hh = 9;
+    let clash = false;
+    for (const q of placedLabels) {
+      if (Math.abs(q[0] - x) < q[2] + hw && Math.abs(q[1] - y) < hh * 2) { clash = true; break; }
+    }
+    if (clash) { c.el.classList.remove('on'); continue; }
+    placedLabels.push([x, y, hw]);
+    c.el.style.transform = `translate(-50%,-50%) translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+    c.el.style.opacity = clamp((facing - 0.15) / 0.25, 0, 1) * 0.95;
+    c.el.classList.add('on');
+  }
+}
+
 function updateLabels() {
   const w = window.innerWidth, h = window.innerHeight;
   const show = st.dist < 2.15;
@@ -673,14 +816,26 @@ function updateLabels() {
   }
 }
 
+let slowFrames = 0, qualityDropped = false;
+function watchPerf(dt) {
+  if (qualityDropped) return;
+  if (dt > 0.028) slowFrames++; else slowFrames = Math.max(0, slowFrames - 1);
+  if (slowFrames > 45) {
+    qualityDropped = true;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
+    resize();
+  }
+}
+
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
   frame++;
+  watchPerf(dt);
 
   st.idle += dt;
-  if (st.autoRotate && !reduced && st.idle > 2.6 && !st.active && !dragging && pointers.size === 0) {
-    st.tLon += 1.15 * dt;
+  if (st.autoRotate && !reduced && st.idle > 1.4 && !st.active && !dragging && pointers.size === 0) {
+    st.tLon += 4.2 * dt;
   }
 
   if (earthMat.userData.shader) earthMat.userData.shader.uniforms.uTime.value = t;
@@ -694,7 +849,7 @@ function tick() {
   stars.rotation.y += dt * 0.0018;
 
   updateMarkers(dt, t);
-  if (frame % 2 === 0) updateLabels();
+  if (frame % 2 === 0) { updateLabels(); updateCountryLabels(); }
 
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
@@ -702,6 +857,7 @@ function tick() {
 
 /* small API used for demos and screenshots */
 window.__earth = {
+  layer: (id) => setLayer(id),
   focus(id, dist) {
     const m = markers.find(x => x.id === id);
     if (!m) return false;

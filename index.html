@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%233b82f6'/%3E%3Cellipse cx='16' cy='16' rx='6' ry='13' fill='none' stroke='%23dbeafe' stroke-width='1.6'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -26,6 +27,12 @@
 <div class="hint" id="hint">اسحب للفة الكوكب · اقرص بإصبعين للتكبير</div>
 
 <div class="tools">
+  <button id="btn-countries" class="tool on" title="أسماء البلاد" aria-label="أسماء البلاد">
+    <svg viewBox="0 0 24 24" width="19" height="19"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 6.5 9.5 5l5 1.5L20 5v12.5L15 19l-5-1.5L4 19z"/><path d="M9.5 5v12.5M14.5 6.5V19"/></g></svg>
+  </button>
+  <button id="btn-curriculum" class="tool" title="طبقات المنهج" aria-label="طبقات المنهج">
+    <svg viewBox="0 0 24 24" width="19" height="19"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 5.2c2.6-1 5.4-1 8 .8v13c-2.6-1.8-5.4-1.8-8-.8z"/><path d="M20 5.2c-2.6-1-5.4-1-8 .8v13c2.6-1.8 5.4-1.8 8-.8z"/></g></svg>
+  </button>
   <button id="btn-grid" class="tool" title="شبكة الإحداثيات" aria-label="شبكة الإحداثيات">
     <svg viewBox="0 0 24 24" width="19" height="19"><g fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3.6 8.5h16.8M3.6 15.5h16.8"/></g></svg>
   </button>
@@ -53,5 +60,15 @@
 </div>
 
 <script type="module" src="app.js"></script>
+
+<section class="cur" id="curriculum" hidden>
+  <div class="cur-head">
+    <strong>طبقات المنهج</strong>
+    <button class="cur-close" id="cur-close" aria-label="إغلاق">×</button>
+  </div>
+  <div class="cur-list" id="cur-list"></div>
+  <div class="cur-legend" id="cur-legend" hidden></div>
+  <p class="cur-note">خرائط تقريبية للشرح المدرسي · اضغط الطبقة تاني لإطفائها</p>
+</section>
 </body>
 </html>
