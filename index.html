@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#04060f">
+<meta name="description" content="كوكب الأرض ثلاثي الأبعاد بصور الأقمار الصناعية — نموذج تفاعلي لمادة الدراسات الاجتماعية">
+<title>كوكب الأرض · دراسات اجتماعية</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="labels" aria-hidden="true"></div>
+
+<header class="hud top">
+  <div class="title-wrap">
+    <h1>كوكب الأرض</h1>
+    <p>دراسات اجتماعية · نموذج تفاعلي ثلاثي الأبعاد</p>
+  </div>
+  <div class="brand" title="PABLOX"><span>PABLO</span><span class="x">X</span></div>
+</header>
+
+<div class="hint" id="hint">اسحب للفة الكوكب · اقرص بإصبعين للتكبير</div>
+
+<div class="tools">
+  <button id="btn-grid" class="tool" title="شبكة الإحداثيات" aria-label="شبكة الإحداثيات">
+    <svg viewBox="0 0 24 24" width="19" height="19"><g fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3.6 8.5h16.8M3.6 15.5h16.8"/></g></svg>
+  </button>
+  <button id="btn-reset" class="tool" title="إعادة الضبط" aria-label="إعادة الضبط">
+    <svg viewBox="0 0 24 24" width="19" height="19"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4.5V9h4.5"/></g></svg>
+  </button>
+</div>
+
+<aside class="card" id="card" hidden>
+  <button class="card-close" id="card-close" aria-label="إغلاق">×</button>
+  <div class="card-cat"><span class="dot" id="card-dot"></span><span id="card-cat-txt"></span></div>
+  <h2 id="card-title"></h2>
+  <p id="card-info"></p>
+  <div class="card-coords" id="card-coords"></div>
+</aside>
+
+<nav class="chips" id="chips" aria-label="التصنيفات"></nav>
+
+<div class="loader" id="loader">
+  <div class="loader-inner">
+    <div class="ring"></div>
+    <div class="lt">بحمّل كوكب الأرض…</div>
+    <div class="bar"><i id="bar-fill"></i></div>
+  </div>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
