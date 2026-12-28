@@ -61,6 +61,9 @@ nightTex.colorSpace = THREE.SRGBColorSpace;
 const normalTex = tex.load('earth_normal_2k.jpg');
 normalTex.anisotropy = maxAniso;
 
+const waterNTex = tex.load('water_normal.jpg');
+waterNTex.wrapS = waterNTex.wrapT = THREE.RepeatWrapping;
+
 /* ------------------------------------------------------------------ */
 /*  elevation model (DEM) — drives real 3D relief                      */
 /* ------------------------------------------------------------------ */
@@ -107,9 +110,28 @@ const earthMat = new THREE.MeshPhongMaterial({
   bumpMap: bumpTex,
   bumpScale: 0.05,
   specularMap: specTex,
-  specular: new THREE.Color(0x1e3f63),
-  shininess: 12
+  specular: new THREE.Color(0x6f93c0),
+  shininess: 26
 });
+
+/* live ocean: scrolling water normals + sun glint, water only */
+earthMat.onBeforeCompile = (shader) => {
+  shader.uniforms.uWaterN = { value: waterNTex };
+  shader.uniforms.uWaterMask = { value: specTex };
+  shader.uniforms.uTime = { value: 0 };
+  shader.fragmentShader = 'uniform sampler2D uWaterN;\nuniform sampler2D uWaterMask;\nuniform float uTime;\n' + shader.fragmentShader;
+  shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', `
+  #include <normal_fragment_maps>
+  {
+    vec2 wuv = vMapUv * vec2(26.0, 13.0);
+    vec3 w1 = texture2D(uWaterN, wuv + vec2(uTime * 0.011, uTime * 0.0045)).xyz * 2.0 - 1.0;
+    vec3 w2 = texture2D(uWaterN, wuv * 1.9 - vec2(uTime * 0.0065, uTime * 0.014)).xyz * 2.0 - 1.0;
+    vec3 wv = normalize(w1 + w2);
+    float wm = smoothstep(0.45, 0.85, texture2D(uWaterMask, vMapUv).r);
+    normal = normalize(mix(normal, normalize(normal + vec3(wv.xy * 0.45, 0.0)), wm));
+  }`);
+  earthMat.userData.shader = shader;
+};
 const earth = new THREE.Mesh(new THREE.SphereGeometry(1, SEG, SEG), earthMat);
 globe.add(earth);
 
@@ -661,6 +683,8 @@ function tick() {
     st.tLon += 1.15 * dt;
   }
 
+  if (earthMat.userData.shader) earthMat.userData.shader.uniforms.uTime.value = t;
+
   st.lat += (st.tLat - st.lat) * Math.min(1, dt * 9);
   st.lon += (st.tLon - st.lon) * Math.min(1, dt * 9);
   st.dist += (st.tDist - st.dist) * Math.min(1, dt * 7);
@@ -723,6 +747,7 @@ function upgradeToHD() {
   big(dayHD, true, (t) => { earthMat.map = t; earthMat.needsUpdate = true; });
   big('earth_bump_4k.jpg', false, (t) => { earthMat.bumpMap = t; earthMat.needsUpdate = true; });
   big('earth_night_4k.jpg', true, (t) => { nightMat.uniforms.uNight.value = t; });
+  big('water_normal.jpg', false, (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; if (earthMat.userData.shader) earthMat.userData.shader.uniforms.uWaterN.value = t; });
 
 }
 
