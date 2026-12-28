@@ -26,7 +26,7 @@ function latLonToVec3(lat, lon, r = 1) {
 }
 
 /* sun: fixed in space, so day/night and the terminator stay physical */
-const sunDir = latLonToVec3(16, 62, 1).normalize();
+const sunDir = latLonToVec3(32, 48, 1).normalize();
 const sun = new THREE.DirectionalLight(0xfff4e2, 3.1);
 sun.position.copy(sunDir).multiplyScalar(12);
 scene.add(sun);
@@ -58,7 +58,39 @@ const specTex = tex.load('earth_spec_2k.jpg');
 const nightTex = tex.load('earth_night_2k.jpg');
 nightTex.colorSpace = THREE.SRGBColorSpace;
 
-const cloudTex = tex.load('clouds_2k.jpg');
+const normalTex = tex.load('earth_normal_2k.jpg');
+normalTex.anisotropy = maxAniso;
+
+/* ------------------------------------------------------------------ */
+/*  elevation model (DEM) — drives real 3D relief                      */
+/* ------------------------------------------------------------------ */
+const DEM = { w: 0, h: 0, data: null, ready: false };
+const AMP = 0.042;                       // vertical exaggeration (~30x)
+function loadDEM(url, w, h) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0, w, h);
+      DEM.data = g.getImageData(0, 0, w, h).data;
+      DEM.w = w; DEM.h = h; DEM.ready = true;
+      resolve(true);
+    };
+    img.onerror = () => resolve(false);
+    img.src = url;
+  });
+}
+function demAt(u, v) {
+  if (!DEM.ready) return 0;
+  const x = Math.min(DEM.w - 1, Math.max(0, Math.round(u * (DEM.w - 1))));
+  const y = Math.min(DEM.h - 1, Math.max(0, Math.round((1 - v) * (DEM.h - 1))));
+  return DEM.data[(y * DEM.w + x) * 4] / 255;
+}
+function radiusAt(lat, lon) {
+  return 1 + demAt((lon + 180) / 360, (lat + 90) / 180) * AMP;
+}
 
 /* ------------------------------------------------------------------ */
 /*  globe                                                              */
@@ -70,6 +102,8 @@ const SEG = isCoarse ? 96 : 160;
 
 const earthMat = new THREE.MeshPhongMaterial({
   map: dayTex,
+  normalMap: normalTex,
+  normalScale: new THREE.Vector2(1.15, 1.15),
   bumpMap: bumpTex,
   bumpScale: 0.05,
   specularMap: specTex,
@@ -78,6 +112,19 @@ const earthMat = new THREE.MeshPhongMaterial({
 });
 const earth = new THREE.Mesh(new THREE.SphereGeometry(1, SEG, SEG), earthMat);
 globe.add(earth);
+
+function buildReliefGeometry(segW, segH) {
+  const geo = new THREE.SphereGeometry(1, segW, segH);
+  const pos = geo.attributes.position, uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    const k = 1 + demAt(uv.getX(i), uv.getY(i)) * AMP;
+    pos.setXYZ(i, pos.getX(i) * k, pos.getY(i) * k, pos.getZ(i) * k);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
 
 /* night city lights, faded in on the dark side */
 const nightMat = new THREE.ShaderMaterial({
@@ -104,15 +151,11 @@ const nightMat = new THREE.ShaderMaterial({
   blending: THREE.AdditiveBlending,
   depthWrite: false
 });
-globe.add(new THREE.Mesh(new THREE.SphereGeometry(1.0015, SEG, SEG), nightMat));
+const nightMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0015, SEG, SEG), nightMat);
+globe.add(nightMesh);
 
 /* clouds */
-const cloudMat = new THREE.MeshPhongMaterial({
-  color: 0xffffff, alphaMap: cloudTex, transparent: true, opacity: 0.8, depthWrite: false,
-  specular: new THREE.Color(0x000000), shininess: 0
-});
-const clouds = new THREE.Mesh(new THREE.SphereGeometry(1.009, 96, 96), cloudMat);
-globe.add(clouds);
+/* no clouds by request */
 
 /* atmosphere halo */
 const atmoMat = new THREE.ShaderMaterial({
@@ -219,50 +262,56 @@ scene.add(stars);
 /* ------------------------------------------------------------------ */
 /*  country borders + graticule                                        */
 /* ------------------------------------------------------------------ */
-function ringToSegments(ring, radius, out) {
+function ringToSegments(ring, _r, out) {
   for (let i = 0; i < ring.length - 4; i += 2) {
-    const a = latLonToVec3(ring[i + 1], ring[i], radius);
-    const b = latLonToVec3(ring[i + 3], ring[i + 2], radius);
+    const lat1 = ring[i + 1], lon1 = ring[i], lat2 = ring[i + 3], lon2 = ring[i + 2];
+    const a = latLonToVec3(lat1, lon1, radiusAt(lat1, lon1) + 0.0018);
+    const b = latLonToVec3(lat2, lon2, radiusAt(lat2, lon2) + 0.0018);
     out.push(a.x, a.y, a.z, b.x, b.y, b.z);
   }
 }
 const borderGroup = new THREE.Group();
 globe.add(borderGroup);
 
-fetch('borders.json').then(r => r.json()).then(rings => {
-  const verts = [];
-  for (const ring of rings) ringToSegments(ring, 1.0025, verts);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-  const m = new THREE.LineBasicMaterial({ color: 0xbcdcff, transparent: true, opacity: 0.42, depthWrite: false });
-  const lines = new THREE.LineSegments(g, m);
-  lines.frustumCulled = false;
-  borderGroup.add(lines);
-}).catch(() => {});
+let bordersBuilt = false;
+function buildBorders() {
+  if (bordersBuilt) return;
+  bordersBuilt = true;
+  fetch('borders.json').then(r => r.json()).then(rings => {
+    const verts = [];
+    for (const ring of rings) ringToSegments(ring, 0, verts);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    const m = new THREE.LineBasicMaterial({ color: 0xbcdcff, transparent: true, opacity: 0.42, depthWrite: false });
+    const lines = new THREE.LineSegments(g, m);
+    lines.frustumCulled = false;
+    borderGroup.add(lines);
+  }).catch(() => {});
+}
 
 const gridGroup = new THREE.Group();
 gridGroup.visible = false;
 globe.add(gridGroup);
-(function buildGrid() {
+function buildGrid() {
+  gridGroup.clear();
   const verts = [];
+  const push = (lat1, lon1, lat2, lon2) => {
+    const a = latLonToVec3(lat1, lon1, radiusAt(lat1, lon1) + 0.0022);
+    const b = latLonToVec3(lat2, lon2, radiusAt(lat2, lon2) + 0.0022);
+    verts.push(a.x, a.y, a.z, b.x, b.y, b.z);
+  };
   for (let lat = -60; lat <= 60; lat += 30) {
-    for (let lon = -180; lon < 180; lon += 3) {
-      const a = latLonToVec3(lat, lon, 1.0012), b = latLonToVec3(lat, lon + 3, 1.0012);
-      verts.push(a.x, a.y, a.z, b.x, b.y, b.z);
-    }
+    for (let lon = -180; lon < 180; lon += 3) push(lat, lon, lat, lon + 3);
   }
   for (let lon = -180; lon < 180; lon += 30) {
-    for (let lat = -87; lat < 87; lat += 3) {
-      const a = latLonToVec3(lat, lon, 1.0012), b = latLonToVec3(lat + 3, lon, 1.0012);
-      verts.push(a.x, a.y, a.z, b.x, b.y, b.z);
-    }
+    for (let lat = -87; lat < 87; lat += 3) push(lat, lon, lat + 3, lon);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
   gridGroup.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({
-    color: 0x9dc4ff, transparent: true, opacity: 0.22, depthWrite: false
+    color: 0x9dc4ff, transparent: true, opacity: 0.24, depthWrite: false
   })));
-})();
+}
 
 /* ------------------------------------------------------------------ */
 /*  markers                                                            */
@@ -276,9 +325,13 @@ const hitTargets = [];
 const markers = [];
 const labelLayer = document.getElementById('labels');
 
+function markerPos(m) {
+  return latLonToVec3(m.lat, m.lon, radiusAt(m.lat, m.lon) + 0.004);
+}
+function buildMarkers() {
 for (const m of MARKERS) {
   const color = new THREE.Color(CAT[m.cat].color);
-  const pos = latLonToVec3(m.lat, m.lon, 1.004);
+  const pos = markerPos(m);
 
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({
     map: glowTex, color, transparent: true, opacity: 0.26, depthWrite: false,
@@ -312,6 +365,14 @@ for (const m of MARKERS) {
 
   markers.push({ ...m, pos, glow, ring, core, hit, el, color, phase: Math.random() });
 }
+}
+function reprojectMarkers() {
+  for (const m of markers) {
+    const p = markerPos(m);
+    m.pos.copy(p);
+    m.core.position.copy(p); m.ring.position.copy(p); m.glow.position.copy(p); m.hit.position.copy(p);
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /*  camera state & controls                                            */
@@ -322,14 +383,14 @@ const st = {
   tLat: HOME.lat, tLon: HOME.lon, tDist: HOME.dist,
   idle: 0, userMoved: false, filter: 'all', active: null, autoRotate: true
 };
-const MIN_DIST = renderer.capabilities.maxTextureSize >= 8192 ? 1.32 : 1.7;
+const MIN_DIST = isCoarse ? 1.95 : 1.45;
 const maxDist = () => HOME.dist * 1.9;
 const zoomClamp = (v) => clamp(v, MIN_DIST, maxDist());
 function fitDistance() {
   const halfH = Math.tan((camera.fov * DEG) / 2);
   const halfW = halfH * camera.aspect;
-  const need = 1.12 / 0.94;
-  return Math.max(need / halfH, need / halfW);
+  const fill = 0.66;                    // globe radius as a share of the shortest half-side
+  return Math.max(1 / (fill * halfH), 1 / (fill * halfW));
 }
 
 const q = new URLSearchParams(location.search);
@@ -467,13 +528,23 @@ function closeCard() {
 }
 document.getElementById('card-close').addEventListener('click', closeCard);
 
+const ICONS = {
+  all: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="7" cy="7" r="2.1"/><circle cx="17" cy="7" r="2.1"/><circle cx="7" cy="17" r="2.1"/><circle cx="17" cy="17" r="2.1"/></svg>',
+  continents: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 9.5 9 5l6 1.5 5 4-2.5 5-4 4-5-1-4.5-4z"/><path d="M9 5v6l3 3"/></svg>',
+  oceans: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 9c2 0 2.5-1.6 4.5-1.6S10 9 12 9s2.5-1.6 4.5-1.6S19 9 21 9"/><path d="M3 14c2 0 2.5-1.6 4.5-1.6S10 14 12 14s2.5-1.6 4.5-1.6S19 14 21 14"/><path d="M3 19c2 0 2.5-1.6 4.5-1.6S10 19 12 19s2.5-1.6 4.5-1.6S19 19 21 19"/></svg>',
+  mountains: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M2 19 9 7l3.4 5.6L15 9l7 10z"/><path d="M7.4 10.4 9 7l1.6 3.4"/></svg>',
+  deserts: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="9" r="3.4"/><path d="M12 2v1.6M12 14.4V16M5 9H3.4M20.6 9H19M6.8 3.8 5.6 2.6M18.4 2.6l-1.2 1.2"/><path d="M2 20c3 0 3-2 6-2s3 2 6 2 3-2 6-2"/></svg>',
+  rivers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M5 3c0 4 6 4 6 8s-4 3-4 6 3 4 3 4"/><path d="M15 3c0 3 3 4 3 7"/></svg>',
+  lines: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 8h18M3 12h18M3 16h18" stroke-dasharray="3 3"/></svg>'
+};
+
 const chipsEl = document.getElementById('chips');
 for (const c of CATEGORIES) {
   const b = document.createElement('button');
   b.className = 'chip' + (c.id === 'all' ? ' on' : '');
   b.dataset.cat = c.id;
-  b.style.color = c.id === 'all' ? '#fff' : c.color;
-  b.innerHTML = `<span class="cdot"></span><span>${c.label}</span>`;
+  b.style.setProperty('--c', c.id === 'all' ? '#c9b6ff' : c.color);
+  b.innerHTML = `<span class="ic">${ICONS[c.id] || ''}</span><span>${c.label}</span>`;
   b.addEventListener('click', () => {
     st.filter = c.id;
     [...chipsEl.children].forEach(x => x.classList.toggle('on', x.dataset.cat === c.id));
@@ -568,7 +639,7 @@ function updateMarkers(dt, t) {
 
 function updateLabels() {
   const w = window.innerWidth, h = window.innerHeight;
-  const show = st.dist < 2.55;
+  const show = st.dist < 2.15;
   for (const m of markers) {
     if (!show || !m.visibleNow) { m.el.classList.remove('on'); continue; }
     tmp.copy(m.pos).project(camera);
@@ -595,8 +666,7 @@ function tick() {
   st.dist += (st.tDist - st.dist) * Math.min(1, dt * 7);
   applyCamera();
 
-  clouds.rotation.y += dt * 0.0075;
-  cloudMat.opacity = 0.8 - 0.32 * clamp((3.4 - st.dist) / 2.2, 0, 1);
+
   stars.rotation.y += dt * 0.0018;
 
   updateMarkers(dt, t);
@@ -649,15 +719,23 @@ function upgradeToHD() {
     t.anisotropy = maxAniso;
     apply(t);
   }, undefined, () => {});
-  const dayHD = maxTex >= 8192 ? 'earth_day_8k.jpg' : 'earth_day_4k.jpg';
+  const dayHD = 'earth_day_4k.jpg';   // cloud-free Blue Marble
   big(dayHD, true, (t) => { earthMat.map = t; earthMat.needsUpdate = true; });
   big('earth_bump_4k.jpg', false, (t) => { earthMat.bumpMap = t; earthMat.needsUpdate = true; });
   big('earth_night_4k.jpg', true, (t) => { nightMat.uniforms.uNight.value = t; });
-  big('clouds_4k.jpg', false, (t) => { cloudMat.alphaMap = t; cloudMat.needsUpdate = true; });
+
 }
 
 /* kick off */
-manager.onLoad = () => {
+manager.onLoad = async () => {
+  await loadDEM('earth_bump_2k.jpg', isCoarse ? 1024 : 2048, isCoarse ? 512 : 1024);
+  const segW = isCoarse ? 256 : 512, segH = isCoarse ? 128 : 256;
+  const relief = buildReliefGeometry(segW, segH);
+  earth.geometry.dispose(); earth.geometry = relief;
+  nightMesh.geometry = relief;
+  buildBorders();
+  buildGrid();
+  buildMarkers();
   applyCamera();
   renderer.render(scene, camera);
   const loader = document.getElementById('loader');
