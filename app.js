@@ -7,11 +7,42 @@ const CAT = Object.fromEntries(CATEGORIES.map(c => [c.id, c]));
 const isCoarse = matchMedia('(pointer: coarse)').matches;
 
 /* ------------------------------------------------------------------ */
+/*  quality tiers                                                      */
+/*  كل حاجة هنا متظبطة على موبايل متوسط: عدد البكسلات، عدد الـfetches   */
+/*  لكل بكسل، وعدد مرات تحديث الأسماء كل فريم                          */
+/* ------------------------------------------------------------------ */
+const Q = {
+  mobile: isCoarse,
+  dprMax: isCoarse ? 1.35 : 2,
+  aa: !isCoarse,                 // MSAA على DPR 1.35 فلوس ضايعة
+  stars: isCoarse ? 1200 : 3000,
+  bump: !isCoarse,               // bump = fetch زيادة + derivatives لكل بكسل
+  normal: true,
+  water: !isCoarse,              // الماء المتحرك = 3 fetches زيادة لكل بكسل
+  segW: isCoarse ? 192 : 512,    // دقة شبكة التضاريس
+  segH: isCoarse ? 96 : 256,
+  demW: isCoarse ? 512 : 1024,
+  demH: isCoarse ? 256 : 512,
+  hd: !isCoarse && !((navigator.deviceMemory || 8) <= 4),
+  labelEvery: 2
+};
+
+/* ------------------------------------------------------------------ */
 /*  renderer / scene                                                   */
 /* ------------------------------------------------------------------ */
 const canvas = document.getElementById('scene');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const renderer = new THREE.WebGLRenderer({
+  canvas, antialias: Q.aa, powerPreference: 'high-performance',
+  alpha: false, stencil: false, depth: true
+});
+/* ميزانية بكسلات: كانفاس 2x DPR على موبايل = 4 أضعاف الشغل على الـGPU */
+function pickPixelRatio() {
+  const dpr = Math.min(window.devicePixelRatio || 1, Q.dprMax);
+  const px = window.innerWidth * window.innerHeight * dpr * dpr;
+  const cap = Q.mobile ? 1000000 : 4000000;
+  return px > cap ? dpr * Math.sqrt(cap / px) : dpr;
+}
+renderer.setPixelRatio(pickPixelRatio());
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
@@ -44,15 +75,15 @@ const barFill = document.getElementById('bar-fill');
 manager.onProgress = (_u, loaded, total) => { barFill.style.width = Math.round((loaded / total) * 100) + '%'; };
 
 const maxTex = renderer.capabilities.maxTextureSize;
-const maxAniso = renderer.capabilities.getMaxAnisotropy();
+const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), Q.mobile ? 4 : 8);
 const tex = new THREE.TextureLoader(manager);
 
 const dayTex = tex.load('earth_day_2k.jpg');
 dayTex.colorSpace = THREE.SRGBColorSpace;
 dayTex.anisotropy = maxAniso;
 
-const bumpTex = tex.load('earth_bump_2k.jpg');
-bumpTex.anisotropy = maxAniso;
+const bumpTex = Q.bump ? tex.load('earth_bump_2k.jpg') : null;
+if (bumpTex) bumpTex.anisotropy = maxAniso;
 
 const specTex = tex.load('earth_spec_2k.jpg');
 
@@ -62,8 +93,8 @@ nightTex.colorSpace = THREE.SRGBColorSpace;
 const normalTex = tex.load('earth_normal_2k.jpg');
 normalTex.anisotropy = maxAniso;
 
-const waterNTex = tex.load('water_normal.jpg');
-waterNTex.wrapS = waterNTex.wrapT = THREE.RepeatWrapping;
+const waterNTex = Q.water ? tex.load('water_normal.jpg') : null;
+if (waterNTex) waterNTex.wrapS = waterNTex.wrapT = THREE.RepeatWrapping;
 
 /* ------------------------------------------------------------------ */
 /*  elevation model (DEM) — drives real 3D relief                      */
@@ -102,21 +133,26 @@ function radiusAt(lat, lon) {
 const globe = new THREE.Group();
 scene.add(globe);
 
-const SEG = isCoarse ? 96 : 160;
+const SEG = Q.mobile ? 64 : 128;
 
 const earthMat = new THREE.MeshPhongMaterial({
   map: dayTex,
-  normalMap: normalTex,
-  normalScale: new THREE.Vector2(1.15, 1.15),
-  bumpMap: bumpTex,
-  bumpScale: 0.05,
   specularMap: specTex,
   specular: new THREE.Color(0x6f93c0),
   shininess: 26
 });
+if (Q.normal) {
+  earthMat.normalMap = normalTex;
+  const ns = Q.mobile ? 0.9 : 1.15;
+  earthMat.normalScale.set(ns, ns);
+}
+if (Q.bump) {
+  earthMat.bumpMap = bumpTex;
+  earthMat.bumpScale = 0.05;
+}
 
 /* live ocean: scrolling water normals + sun glint, water only */
-earthMat.onBeforeCompile = (shader) => {
+if (Q.water) earthMat.onBeforeCompile = (shader) => {
   shader.uniforms.uWaterN = { value: waterNTex };
   shader.uniforms.uWaterMask = { value: specTex };
   shader.uniforms.uTime = { value: 0 };
@@ -206,7 +242,7 @@ const atmoMat = new THREE.ShaderMaterial({
   side: THREE.BackSide,
   depthWrite: false
 });
-globe.add(new THREE.Mesh(new THREE.SphereGeometry(1.032, 64, 64), atmoMat));
+globe.add(new THREE.Mesh(new THREE.SphereGeometry(1.032, Q.mobile ? 40 : 64, Q.mobile ? 24 : 48), atmoMat));
 
 /* ------------------------------------------------------------------ */
 /*  stars                                                              */
@@ -246,7 +282,7 @@ const dotTex = dotTexture();
 const ringTex = ringTexture();
 
 function buildStars() {
-  const N = isCoarse ? 2600 : 4200;
+  const N = Q.stars;
   const pos = new Float32Array(N * 3), col = new Float32Array(N * 3), size = new Float32Array(N);
   const c = new THREE.Color();
   for (let i = 0; i < N; i++) {
@@ -380,6 +416,7 @@ function setLayer(id) {
     layerMesh = null;
   }
   layerId = id;
+  st.idle = 0;
   paintChips();
   btnCur.classList.toggle('on', !!id);
   if (!id) {
@@ -433,64 +470,135 @@ document.getElementById('cur-close').addEventListener('click', () => {
 loadRings().catch(() => {});
 
 /* ------------------------------------------------------------------ */
-/*  markers                                                            */
+/*  markers — نقطة واحدة لكل طبقة بدل 3 sprites لكل علامة              */
+/*  38 علامة كانت 114 draw call، دلوقتي 3 مهما كان العدد               */
 /* ------------------------------------------------------------------ */
 const markerGroup = new THREE.Group();
 globe.add(markerGroup);
 
-const hitGeo = new THREE.SphereGeometry(0.033, 10, 10);
+const hitGeo = new THREE.SphereGeometry(0.033, 8, 8);
 const hitMat = new THREE.MeshBasicMaterial({ visible: false });
 const hitTargets = [];
 const markers = [];
 const labelLayer = document.getElementById('labels');
+const N_MARK = MARKERS.length;
 
 function markerPos(m) {
   return latLonToVec3(m.lat, m.lon, radiusAt(m.lat, m.lon) + 0.004);
 }
+
+const mPosArr = new Float32Array(N_MARK * 3);
+const mColArr = new Float32Array(N_MARK * 3);
+const mFadeArr = new Float32Array(N_MARK);
+const mActArr = new Float32Array(N_MARK);
+const mPhaseArr = new Float32Array(N_MARK);
+
+const markerGeo = new THREE.BufferGeometry();
+markerGeo.setAttribute('position', new THREE.BufferAttribute(mPosArr, 3));
+markerGeo.setAttribute('aColor', new THREE.BufferAttribute(mColArr, 3));
+markerGeo.setAttribute('aFade', new THREE.BufferAttribute(mFadeArr, 1));
+markerGeo.setAttribute('aAct', new THREE.BufferAttribute(mActArr, 1));
+markerGeo.setAttribute('aPhase', new THREE.BufferAttribute(mPhaseArr, 1));
+markerGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.2);
+
+const MARKER_VS = `
+  attribute vec3 aColor; attribute float aFade; attribute float aAct; attribute float aPhase;
+  uniform float uTime; uniform float uScale; uniform float uSize;
+  varying vec3 vC; varying float vA;
+  void main(){
+    vC = aColor;
+    float ph = fract(uTime * 0.45 + aPhase);
+    float sz = uSize;
+    float al = aFade;
+    #ifdef LAYER_RING
+      sz *= (0.55 + ph * 1.15) * (1.0 + aAct * 0.35);
+      al *= (1.0 - ph) * 0.5;
+    #endif
+    #ifdef LAYER_GLOW
+      sz *= (1.0 + aAct * 0.35);
+      al *= 0.16;
+    #endif
+    #ifdef LAYER_CORE
+      sz *= (1.0 + aAct * 0.45);
+    #endif
+    vA = al;
+    if (al <= 0.002) { gl_PointSize = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    gl_PointSize = max(1.0, sz * uScale / max(0.05, -mv.z));
+    gl_Position = projectionMatrix * mv;
+  }`;
+const MARKER_FS = `
+  uniform sampler2D uMap;
+  varying vec3 vC; varying float vA;
+  void main(){
+    vec4 t = texture2D(uMap, gl_PointCoord);
+    gl_FragColor = vec4(vC * t.rgb, t.a * vA);
+  }`;
+
+function pointMaterial(define, map, sizePx) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: map }, uTime: { value: 0 },
+      uScale: { value: 1 }, uSize: { value: sizePx }
+    },
+    defines: define,
+    vertexShader: MARKER_VS,
+    fragmentShader: MARKER_FS,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+}
+
+const markerLayers = [
+  new THREE.Points(markerGeo, pointMaterial({ LAYER_CORE: 1 }, dotTex, 6)),
+  new THREE.Points(markerGeo, pointMaterial({ LAYER_GLOW: 1 }, glowTex, 26)),
+  new THREE.Points(markerGeo, pointMaterial({ LAYER_RING: 1 }, ringTex, 18))
+];
+for (const p of markerLayers) { p.frustumCulled = false; p.renderOrder = 3; markerGroup.add(p); }
+
 function buildMarkers() {
-for (const m of MARKERS) {
-  const color = new THREE.Color(CAT[m.cat].color);
-  const pos = markerPos(m);
+  for (let i = 0; i < MARKERS.length; i++) {
+    const m = MARKERS[i];
+    const color = new THREE.Color(CAT[m.cat].color);
+    const pos = markerPos(m);
+    const n = pos.clone().normalize();
+    mPosArr[i * 3] = pos.x; mPosArr[i * 3 + 1] = pos.y; mPosArr[i * 3 + 2] = pos.z;
+    mColArr[i * 3] = color.r; mColArr[i * 3 + 1] = color.g; mColArr[i * 3 + 2] = color.b;
+    mPhaseArr[i] = Math.random();
 
-  const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: glowTex, color, transparent: true, opacity: 0.26, depthWrite: false,
-    blending: THREE.AdditiveBlending
-  }));
-  glow.position.copy(pos);
+    const hit = new THREE.Mesh(hitGeo, hitMat);
+    hit.position.copy(pos);
+    hit.userData.marker = m;
+    hitTargets.push(hit);
+    markerGroup.add(hit);
 
-  const ring = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: ringTex, color, transparent: true, opacity: 0.5, depthWrite: false,
-    blending: THREE.AdditiveBlending
-  }));
-  ring.position.copy(pos);
+    const el = document.createElement('div');
+    el.className = 'mlabel';
+    el.textContent = m.name;
+    labelLayer.appendChild(el);
 
-  const core = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: dotTex, color: color.clone().lerp(new THREE.Color(0xffffff), 0.15),
-    transparent: true, opacity: 1, depthWrite: false, blending: THREE.AdditiveBlending
-  }));
-  core.position.copy(pos);
-
-  const hit = new THREE.Mesh(hitGeo, hitMat);
-  hit.position.copy(pos);
-  hit.userData.marker = m;
-  hitTargets.push(hit);
-
-  markerGroup.add(glow, ring, core, hit);
-
-  const el = document.createElement('div');
-  el.className = 'mlabel';
-  el.textContent = m.name;
-  labelLayer.appendChild(el);
-
-  markers.push({ ...m, pos, glow, ring, core, hit, el, color, phase: Math.random() });
+    markers.push({
+      ...m, pos, nx: n.x, ny: n.y, nz: n.z, hit, el, color,
+      visibleNow: true, lastF: -1, lastAct: -1, lastA: 0,
+      lastX: -9999, lastY: -9999, lw: 70
+    });
+  }
+  markerGeo.attributes.position.needsUpdate = true;
+  markerGeo.attributes.aColor.needsUpdate = true;
+  markerGeo.attributes.aPhase.needsUpdate = true;
+  requestAnimationFrame(() => { for (const mk of markers) mk.lw = mk.el.offsetWidth || 70; });
 }
-}
+
 function reprojectMarkers() {
-  for (const m of markers) {
+  for (let i = 0; i < markers.length; i++) {
+    const m = markers[i];
     const p = markerPos(m);
     m.pos.copy(p);
-    m.core.position.copy(p); m.ring.position.copy(p); m.glow.position.copy(p); m.hit.position.copy(p);
+    m.hit.position.copy(p);
+    mPosArr[i * 3] = p.x; mPosArr[i * 3 + 1] = p.y; mPosArr[i * 3 + 2] = p.z;
   }
+  markerGeo.attributes.position.needsUpdate = true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -536,7 +644,11 @@ fetch('countries.json').then(r => r.json()).then(list => {
     el.className = 'clabel';
     el.textContent = SHORT[c.n] || c.n;
     countryLayer.appendChild(el);
-    const rec = { ...c, el, v: latLonToVec3(c.lat, c.lon, 1.02), hw: 40 };
+    const v = latLonToVec3(c.lat, c.lon, 1.02);
+    const rec = {
+      ...c, el, v, nx: v.x / 1.02, ny: v.y / 1.02, nz: v.z / 1.02,
+      hw: 40, lastA: -1, lastX: -9999, lastY: -9999, dotOn: false
+    };
     countryEls.push(rec);
     requestAnimationFrame(() => { rec.hw = el.offsetWidth || 40; });
   }
@@ -727,11 +839,13 @@ for (const c of CATEGORIES) {
 
 document.getElementById('btn-countries').addEventListener('click', (e) => {
   countriesOn = !countriesOn;
+  st.idle = 0;
   e.currentTarget.classList.toggle('on', countriesOn);
 });
 
 document.getElementById('btn-grid').addEventListener('click', (e) => {
   gridGroup.visible = !gridGroup.visible;
+  st.idle = 0;
   e.currentTarget.classList.toggle('on', gridGroup.visible);
 });
 document.getElementById('btn-reset').addEventListener('click', () => {
@@ -750,6 +864,7 @@ setTimeout(() => hint.classList.add('off'), 5200);
 let fitted = false;
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
+  renderer.setPixelRatio(pickPixelRatio());
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -761,6 +876,7 @@ function resize() {
   }
   st.tDist = zoomClamp(st.tDist);
   st.dist = zoomClamp(st.dist);
+  for (const mk of markers) { mk.lw = mk.el.offsetWidth || 70; mk.lastX = -9999; }
 }
 window.addEventListener('resize', resize);
 resize();
@@ -779,34 +895,29 @@ function pxToWorld(px) {
 
 function updateMarkers(dt, t) {
   camDir.copy(camera.position).normalize();
-  const dotPx = pxToWorld(6);
-  const glowPx = pxToWorld(26);
-  const ringPx = pxToWorld(18);
+  const cdx = camDir.x, cdy = camDir.y, cdz = camDir.z;
   const hitWorld = pxToWorld(26) / 0.033;
+  let dirty = false;
 
-  for (const m of markers) {
-    const facing = m.pos.clone().normalize().dot(camDir);
+  for (let i = 0; i < markers.length; i++) {
+    const m = markers[i];
+    const facing = m.nx * cdx + m.ny * cdy + m.nz * cdz;
     const catOn = st.filter === 'all' || m.cat === st.filter;
     const vis = catOn && facing > 0.045;
     m.visibleNow = vis;
-    m.core.visible = vis;
-    m.ring.visible = vis;
-    m.glow.visible = vis;
-    if (!vis) { m.el.classList.remove('on'); continue; }
+    const f = vis ? clamp((facing - 0.045) / 0.2, 0, 1) : 0;
+    const act = (vis && st.active === m.id) ? 1 : 0;
+    if (f !== m.lastF || act !== m.lastAct) {
+      m.lastF = f; m.lastAct = act;
+      mFadeArr[i] = f; mActArr[i] = act;
+      dirty = true;
+    }
+    if (vis) m.hit.scale.setScalar(hitWorld);
+  }
 
-    const fade = clamp((facing - 0.045) / 0.2, 0, 1);
-    const active = st.active === m.id;
-    const ph = (t * 0.45 + m.phase) % 1;
-
-    m.hit.scale.setScalar(hitWorld);
-    m.core.material.opacity = fade * (active ? 1 : 0.95);
-    m.core.scale.setScalar(dotPx * (active ? 1.45 : 1));
-
-    m.glow.material.opacity = fade * (active ? 0.34 : 0.16);
-    m.glow.scale.setScalar(glowPx * (active ? 1.35 : 1));
-
-    m.ring.material.opacity = fade * (1 - ph) * (active ? 0.85 : 0.5);
-    m.ring.scale.setScalar(ringPx * (0.55 + ph * 1.15) * (active ? 1.35 : 1));
+  if (dirty) {
+    markerGeo.attributes.aFade.needsUpdate = true;
+    markerGeo.attributes.aAct.needsUpdate = true;
   }
 }
 
@@ -820,14 +931,17 @@ function updateCountryLabels() {
   const maxRank = st.dist > 6 ? 3 : (st.dist > 4 ? 4 : (st.dist > 2.6 ? 5 : 6));
   const dotsOn = show && st.dist < 5.4;
   const padX = 20;
+  const cdx = camDir.x, cdy = camDir.y, cdz = camDir.z;
   placedLabels.length = 0;
   let dots = 0;
 
-  for (const c of countryEls) {
-    const facing = c.v.clone().normalize().dot(camDir);
+  for (let i = 0; i < countryEls.length; i++) {
+    const c = countryEls[i];
+    const facing = c.nx * cdx + c.ny * cdy + c.nz * cdz;
     let x = 0, y = 0, inView = false;
 
-    if (show && facing > horizon) {
+    // البلاد اللي مش هتترسم أصلاً (رتبتها عالية وإحنا بعيد) مش بتتحسب
+    if (show && (c.r <= maxRank || dotsOn) && facing > horizon) {
       tmp.copy(c.v).project(camera);
       if (tmp.z <= 1) {
         x = (tmp.x * 0.5 + 0.5) * w;
@@ -840,30 +954,41 @@ function updateCountryLabels() {
     if (inView && c.r <= maxRank) {
       const hw = (c.hw || 30) * 0.5 + 7, hh = 12;
       let clash = false;
-      for (const q of placedLabels) {
+      for (let k = 0; k < placedLabels.length; k++) {
+        const q = placedLabels[k];
         if (Math.abs(q[0] - x) < q[2] + hw && Math.abs(q[1] - y) < hh * 2) { clash = true; break; }
       }
       if (!clash) {
         placedLabels.push([x, y, hw]);
-        c.el.style.transform = 'translate(-50%,-50%) translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
         alpha = clamp((facing - horizon) / 0.18, 0, 1) * 0.95;
       }
     }
 
-    // الشفافية بتتكتب كل فريم: الاسم اللي خرج من الشاشة أو لفّ ورا الكورة
-    // لازم يختفي فعلًا (الكلاس لوحده مش كفاية لأن الـ inline opacity بيغلبه).
-    c.el.style.opacity = alpha ? alpha.toFixed(3) : '0';
-    c.el.classList.toggle('on', !!alpha);
+    // الشفافية بتتكتب بس لما تتغير فعلًا: الاسم اللي خرج من الشاشة أو لفّ
+    // ورا الكورة لازم يختفي، بس مش محتاج نعيد كتابة نفس القيمة كل فريم.
+    const a = alpha > 0.02 ? Math.round(alpha * 100) / 100 : 0;
+    if (a !== c.lastA) {
+      c.el.style.opacity = a ? String(a) : '0';
+      if (!!a !== (c.lastA > 0)) c.el.classList.toggle('on', !!a);
+      c.lastA = a;
+    }
+    if (a && (Math.abs(x - c.lastX) > 0.35 || Math.abs(y - c.lastY) > 0.35)) {
+      c.el.style.transform = 'translate(-50%,-50%) translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
+      c.lastX = x; c.lastY = y;
+    }
 
     // نقطة صغيرة للبلاد اللي اسمها مش ظاهر
-    const wantDot = dotsOn && !alpha && inView && dots < 48;
+    const wantDot = dotsOn && !a && inView && dots < 48;
     if (wantDot) {
       if (!c.dot) { c.dot = document.createElement('div'); c.dot.className = 'cdot'; countryLayer.appendChild(c.dot); }
-      c.dot.style.transform = 'translate(-50%,-50%) translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
-      c.dot.classList.add('on');
+      if (!c.dotOn) { c.dot.classList.add('on'); c.dotOn = true; }
+      if (Math.abs(x - c.dotX) > 0.35 || Math.abs(y - c.dotY) > 0.35) {
+        c.dot.style.transform = 'translate(-50%,-50%) translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
+        c.dotX = x; c.dotY = y;
+      }
       dots++;
-    } else if (c.dot) {
-      c.dot.classList.remove('on');
+    } else if (c.dot && c.dotOn) {
+      c.dot.classList.remove('on'); c.dotOn = false;
     }
   }
 }
@@ -872,46 +997,60 @@ function updateLabels() {
   const w = window.innerWidth, h = window.innerHeight;
   const show = st.dist < 2.15;
   const placed = [];
-  for (const m of markers) {
-    if (!show || !m.visibleNow) { m.el.classList.remove('on'); m.el.style.opacity = '0'; continue; }
+  for (let i = 0; i < markers.length; i++) {
+    const m = markers[i];
+    const hide = () => {
+      if (m.lastA) { m.el.classList.remove('on'); m.el.style.opacity = '0'; m.lastA = 0; }
+    };
+    if (!show || !m.visibleNow) { hide(); continue; }
     tmp.copy(m.pos).project(camera);
-    if (tmp.z > 1) { m.el.classList.remove('on'); continue; }
+    if (tmp.z > 1) { hide(); continue; }
     const x = (tmp.x * 0.5 + 0.5) * w;
     const y = (-tmp.y * 0.5 + 0.5) * h - 16;
     let clash = false;
-    const hw = (m.el.offsetWidth || 70) * 0.5 + 6;
-    for (const q of placed) {
+    const hw = (m.lw || 70) * 0.5 + 6;
+    for (let k = 0; k < placed.length; k++) {
+      const q = placed[k];
       if (Math.abs(q[0] - x) < q[2] + hw && Math.abs(q[1] - y) < 26) { clash = true; break; }
     }
-    if (clash) { m.el.classList.remove('on'); m.el.style.opacity = '0'; continue; }
+    if (clash) { hide(); continue; }
     placed.push([x, y, hw]);
-    m.el.style.transform = `translate(-50%,-50%) translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
-    m.el.style.opacity = '1';
-    m.el.classList.add('on');
+    if (!m.lastA) { m.el.classList.add('on'); m.el.style.opacity = '1'; m.lastA = 1; }
+    if (Math.abs(x - m.lastX) > 0.35 || Math.abs(y - m.lastY) > 0.35) {
+      m.el.style.transform = `translate(-50%,-50%) translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+      m.lastX = x; m.lastY = y;
+    }
   }
 }
 
-let slowFrames = 0, qualityDropped = false;
+/* لو الجهاز مش ماسك الفريم: قلّل البكسلات، وبعدها وقّف الدوران التلقائي */
+let tier = 0, accT = 0, accN = 0, fpsAvg = 60;
 function watchPerf(dt) {
-  if (qualityDropped) return;
-  if (dt > 0.028) slowFrames++; else slowFrames = Math.max(0, slowFrames - 1);
-  if (slowFrames > 45) {
-    qualityDropped = true;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
-    resize();
-  }
+  fpsAvg = fpsAvg * 0.9 + (1 / Math.max(0.001, dt)) * 0.1;
+  if (tier >= 2) return;
+  accT += dt; accN++;
+  if (accN < 45) return;
+  const avg = accT / accN; accT = 0; accN = 0;
+  if (avg <= 0.026) return;
+  tier++;
+  if (tier === 1) { Q.dprMax = Math.min(Q.dprMax, 1); resize(); }
+  else { st.autoRotate = false; }
 }
 
 function tick() {
+  requestAnimationFrame(tick);
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
   frame++;
+  st.idle += dt;
   watchPerf(dt);
 
-  st.idle += dt;
-  if (st.autoRotate && !reduced && st.idle > 1.4 && !st.active && !dragging && pointers.size === 0) {
-    st.tLon += 4.2 * dt;
-  }
+  const autoOn = st.autoRotate && !reduced && st.idle > 1.4 && !st.active && !dragging && pointers.size === 0;
+  if (autoOn) st.tLon += 4.2 * dt;
+
+  const camMoving = Math.abs(st.tLon - st.lon) + Math.abs(st.tLat - st.lat) + Math.abs(st.tDist - st.dist) > 0.0004;
+  const busy = camMoving || autoOn || dragging || pointers.size > 0 || st.idle < 1.6;
+  if (!busy) return;                    // ساكن = مفيش رسم، البطارية تهدى
 
   if (earthMat.userData.shader) earthMat.userData.shader.uniforms.uTime.value = t;
 
@@ -920,14 +1059,19 @@ function tick() {
   st.dist += (st.tDist - st.dist) * Math.min(1, dt * 7);
   applyCamera();
 
+  const pScale = renderer.getPixelRatio() * st.dist;
+  for (let i = 0; i < markerLayers.length; i++) {
+    const u = markerLayers[i].material.uniforms;
+    u.uScale.value = pScale;
+    u.uTime.value = t;
+  }
 
   stars.rotation.y += dt * 0.0018;
 
   updateMarkers(dt, t);
-  if (frame % 2 === 0) { updateLabels(); updateCountryLabels(); }
+  if (frame % Q.labelEvery === 0) { updateLabels(); updateCountryLabels(); }
 
   renderer.render(scene, camera);
-  requestAnimationFrame(tick);
 }
 
 /* small API used for demos and screenshots */
@@ -960,6 +1104,25 @@ window.__earth = {
     return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight, visible: !!m.visibleNow };
   },
   card() { return { open: !card.hidden, title: cardTitle.textContent }; },
+  stats() {
+    return {
+      fps: +fpsAvg.toFixed(1),
+      frameMs: +(1000 / Math.max(1, fpsAvg)).toFixed(1),
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      dpr: +renderer.getPixelRatio().toFixed(2),
+      canvas: [canvas.width, canvas.height],
+      tier
+    };
+  },
+  quality(level) {
+    if (level === 'high') { tier = 2; Q.dprMax = isCoarse ? 1.35 : 2; st.autoRotate = true; }
+    else if (level === 'low') { tier = 2; Q.dprMax = 1; st.autoRotate = false; }
+    else { tier = 0; accT = 0; accN = 0; }
+    resize();
+    return tier;
+  },
+  spin(on) { st.autoRotate = !!on; st.idle = 0; return st.autoRotate; },
   ready: false
 };
 
@@ -984,9 +1147,8 @@ function upgradeToHD() {
 
 /* kick off */
 manager.onLoad = async () => {
-  await loadDEM('earth_bump_2k.jpg', isCoarse ? 1024 : 2048, isCoarse ? 512 : 1024);
-  const segW = isCoarse ? 256 : 512, segH = isCoarse ? 128 : 256;
-  const relief = buildReliefGeometry(segW, segH);
+  await loadDEM('earth_bump_2k.jpg', Q.demW, Q.demH);
+  const relief = buildReliefGeometry(Q.segW, Q.segH);
   earth.geometry.dispose(); earth.geometry = relief;
   nightMesh.geometry = relief;
   buildBorders();
@@ -999,7 +1161,7 @@ manager.onLoad = async () => {
   setTimeout(() => loader.classList.add('gone'), 220);
   window.__earth.ready = true;
   window.__earth.maxTex = maxTex;
-  upgradeToHD();
+  if (Q.hd) upgradeToHD();
   if (q.has('marker')) {
     const m = markers.find(x => x.id === q.get('marker'));
     if (m) openCard(m, false);

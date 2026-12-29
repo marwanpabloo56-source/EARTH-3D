@@ -27,7 +27,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .mlabel.hi{color:#fff;border-color:rgba(200,220,255,.55);background:rgba(20,30,55,.85)}
 
 .clabel{position:absolute;left:0;top:0;transform:translate(-50%,-50%);white-space:nowrap;pointer-events:none;
-  font-size:10.5px;font-weight:600;color:#dbe8ff;opacity:0;transition:opacity .2s ease;
+  font-size:10.5px;font-weight:600;color:#dbe8ff;opacity:0;
   text-shadow:0 1px 4px rgba(0,0,0,.95),0 0 10px rgba(0,0,0,.75);letter-spacing:.1px}
 .clabel.on{opacity:.9}
 
@@ -160,5 +160,16 @@ body.card-open .tools{opacity:0;pointer-events:none}
 /* ---------- نقاط البلاد عند الزوم العالي ---------- */
 .cdot{position:absolute;left:0;top:0;width:3px;height:3px;border-radius:50%;
   background:rgba(214,230,255,.75);box-shadow:0 0 4px rgba(120,160,240,.55);opacity:0;
-  transition:opacity .2s ease;pointer-events:none}
+  pointer-events:none}
 .cdot.on{opacity:.62}
+
+/* ---------- أداء الموبايل ---------- */
+/* blur ورا كانفاس بيتحرك كل فريم = أغلى حاجة على الجوال، بنشيله ونزوّد تعتيم الخلفية */
+@media (max-width:820px),(pointer:coarse){
+  .mlabel,.brand,.hint,.tool,.chip,.card,.cur{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+  .brand,.hint,.tool,.chip{background:rgba(10,16,32,.9)}
+  .card{background:rgba(10,16,30,.95)}
+  .cur{background:rgba(9,14,28,.96)}
+  .mlabel{background:rgba(8,13,26,.85);transition:none}
+  #labels{contain:layout style paint}
+}
