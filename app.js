@@ -813,25 +813,32 @@ function updateMarkers(dt, t) {
 const placedLabels = [];
 function updateCountryLabels() {
   const w = window.innerWidth, h = window.innerHeight;
-  const show = countriesOn && st.dist < 11;
-  const maxRank = st.dist > 6 ? 3 : (st.dist > 4 ? 4 : (st.dist > 2.6 ? 3 : 2));
-  const dotsOn = show && st.dist < 4.2;
+  // حدّ الأفق: نقطة على سطح الكورة بتبان بس لو زاويتها عن اتجاه الكاميرا
+  // أقل من acos(1/dist) — أي أسماء البلاد اللي ورا الكورة بتتشال.
+  const horizon = Math.min(0.985, 1 / Math.max(1.001, st.dist)) * 1.02;
+  const show = countriesOn;
+  const maxRank = st.dist > 6 ? 3 : (st.dist > 4 ? 4 : (st.dist > 2.6 ? 5 : 6));
+  const dotsOn = show && st.dist < 5.4;
+  const padX = 20;
   placedLabels.length = 0;
   let dots = 0;
+
   for (const c of countryEls) {
     const facing = c.v.clone().normalize().dot(camDir);
     let x = 0, y = 0, inView = false;
-    if (show && facing > 0.2) {
+
+    if (show && facing > horizon) {
       tmp.copy(c.v).project(camera);
       if (tmp.z <= 1) {
         x = (tmp.x * 0.5 + 0.5) * w;
         y = (-tmp.y * 0.5 + 0.5) * h;
-        inView = x >= 30 && x <= w - 30 && y >= 96 && y <= h - 120;
+        inView = x >= padX && x <= w - padX && y >= 92 && y <= h - 112;
       }
     }
-    let labelOn = false;
-    if (inView && facing >= 0.26 && c.r <= maxRank) {
-      const hw = (c.hw || 30) * 0.5 + 8, hh = 13;
+
+    let alpha = 0;
+    if (inView && c.r <= maxRank) {
+      const hw = (c.hw || 30) * 0.5 + 7, hh = 12;
       let clash = false;
       for (const q of placedLabels) {
         if (Math.abs(q[0] - x) < q[2] + hw && Math.abs(q[1] - y) < hh * 2) { clash = true; break; }
@@ -839,21 +846,19 @@ function updateCountryLabels() {
       if (!clash) {
         placedLabels.push([x, y, hw]);
         c.el.style.transform = 'translate(-50%,-50%) translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
-        c.el.style.opacity = clamp((facing - 0.26) / 0.25, 0, 1) * 0.95;
-        c.el.classList.add('on');
-        labelOn = true;
+        alpha = clamp((facing - horizon) / 0.18, 0, 1) * 0.95;
       }
     }
-    if (!labelOn) c.el.classList.remove('on');
 
-    // نقطة صغيرة للبلاد اللي اسمها مش ظاهر (بدل ما الأسماء تتراكب)
-    const wantDot = dotsOn && !labelOn && inView && facing >= 0.40 && dots < 40;
+    // الشفافية بتتكتب كل فريم: الاسم اللي خرج من الشاشة أو لفّ ورا الكورة
+    // لازم يختفي فعلًا (الكلاس لوحده مش كفاية لأن الـ inline opacity بيغلبه).
+    c.el.style.opacity = alpha ? alpha.toFixed(3) : '0';
+    c.el.classList.toggle('on', !!alpha);
+
+    // نقطة صغيرة للبلاد اللي اسمها مش ظاهر
+    const wantDot = dotsOn && !alpha && inView && dots < 48;
     if (wantDot) {
-      if (!c.dot) {
-        c.dot = document.createElement('div');
-        c.dot.className = 'cdot';
-        countryLayer.appendChild(c.dot);
-      }
+      if (!c.dot) { c.dot = document.createElement('div'); c.dot.className = 'cdot'; countryLayer.appendChild(c.dot); }
       c.dot.style.transform = 'translate(-50%,-50%) translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
       c.dot.classList.add('on');
       dots++;
@@ -866,13 +871,22 @@ function updateCountryLabels() {
 function updateLabels() {
   const w = window.innerWidth, h = window.innerHeight;
   const show = st.dist < 2.15;
+  const placed = [];
   for (const m of markers) {
-    if (!show || !m.visibleNow) { m.el.classList.remove('on'); continue; }
+    if (!show || !m.visibleNow) { m.el.classList.remove('on'); m.el.style.opacity = '0'; continue; }
     tmp.copy(m.pos).project(camera);
     if (tmp.z > 1) { m.el.classList.remove('on'); continue; }
     const x = (tmp.x * 0.5 + 0.5) * w;
-    const y = (-tmp.y * 0.5 + 0.5) * h;
-    m.el.style.transform = `translate(-50%,-50%) translate(${x.toFixed(1)}px,${(y - 16).toFixed(1)}px)`;
+    const y = (-tmp.y * 0.5 + 0.5) * h - 16;
+    let clash = false;
+    const hw = (m.el.offsetWidth || 70) * 0.5 + 6;
+    for (const q of placed) {
+      if (Math.abs(q[0] - x) < q[2] + hw && Math.abs(q[1] - y) < 26) { clash = true; break; }
+    }
+    if (clash) { m.el.classList.remove('on'); m.el.style.opacity = '0'; continue; }
+    placed.push([x, y, hw]);
+    m.el.style.transform = `translate(-50%,-50%) translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+    m.el.style.opacity = '1';
     m.el.classList.add('on');
   }
 }
