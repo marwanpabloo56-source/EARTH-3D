@@ -34,10 +34,14 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 /* ---------- top hud ---------- */
 .hud.top{position:fixed;top:calc(14px + var(--safe-t));right:16px;left:16px;
   display:flex;align-items:flex-start;justify-content:space-between;gap:12px;pointer-events:none;z-index:6}
+.hud.top::before{content:'';position:absolute;left:-16px;right:-16px;top:calc(-14px - var(--safe-t));height:158px;
+  background:linear-gradient(180deg,rgba(4,8,18,.9) 0%,rgba(4,8,18,.62) 46%,rgba(4,8,18,0) 100%);
+  z-index:-1;pointer-events:none}
 .title-wrap h1{margin:0;font-size:clamp(20px,4.6vw,30px);font-weight:900;letter-spacing:-.3px;
   background:linear-gradient(180deg,#ffffff,#a9c6ff);-webkit-background-clip:text;background-clip:text;color:transparent;
   text-shadow:0 6px 26px rgba(80,130,255,.35)}
-.title-wrap p{margin:2px 0 0;font-size:clamp(10.5px,2.6vw,13px);color:var(--muted);font-weight:600}
+.title-wrap p{margin:2px 0 0;font-size:clamp(10.5px,2.6vw,13px);color:#c6d5ec;font-weight:600;
+  text-shadow:0 1px 8px rgba(0,0,0,.95),0 0 16px rgba(0,0,0,.8)}
 .brand{display:flex;align-items:center;font-weight:900;font-size:13px;letter-spacing:2.2px;
   padding:7px 11px;border-radius:12px;background:var(--glass);border:1px solid var(--glass-brd);
   box-shadow:var(--shadow);backdrop-filter:blur(12px)}
