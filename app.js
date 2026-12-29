@@ -342,19 +342,34 @@ function buildGrid() {
 /* ------------------------------------------------------------------ */
 const layerHolder = new THREE.Group();
 globe.add(layerHolder);
-let layerMesh = null, layerId = null;
+let layerMesh = null, layerId = null, layerOpacity = 0.72;
 
 const curPanel = document.getElementById('curriculum');
 const curList = document.getElementById('cur-list');
 const curLegend = document.getElementById('cur-legend');
+const curNote = document.getElementById('cur-note');
+const curAlpha = document.getElementById('cur-alpha');
+const curAlphaWrap = document.getElementById('cur-alpha-wrap');
 const btnCur = document.getElementById('btn-curriculum');
 
-for (const d of LAYER_DEFS) {
+function makeChip(id, label) {
   const b = document.createElement('button');
-  b.className = 'cur-btn'; b.dataset.id = d.id; b.textContent = d.name;
-  b.addEventListener('click', () => setLayer(layerId === d.id ? null : d.id));
+  b.className = 'cur-btn'; b.dataset.id = id || 'none';
+  b.textContent = label;
+  b.addEventListener('click', () => setLayer(id));
   curList.appendChild(b);
+  return b;
 }
+makeChip(null, 'بدون طبقة');
+for (const d of LAYER_DEFS) makeChip(d.id, d.name);
+
+function paintChips() {
+  for (const b of curList.children) {
+    b.classList.toggle('on', (b.dataset.id === 'none' && !layerId) || b.dataset.id === layerId);
+  }
+}
+
+const texLoader = new THREE.TextureLoader();
 
 function setLayer(id) {
   if (layerMesh) {
@@ -365,27 +380,46 @@ function setLayer(id) {
     layerMesh = null;
   }
   layerId = id;
-  for (const b of curList.children) b.classList.toggle('on', b.dataset.id === id);
+  paintChips();
   btnCur.classList.toggle('on', !!id);
-  if (!id) { curLegend.hidden = true; curLegend.innerHTML = ''; return; }
-  const def = LAYER_DEFS.find(d => d.id === id);
-  if (!window.__rings) {
-    loadRings().then(() => { if (layerId === id) setLayer(id); }).catch(() => {});
-    curLegend.innerHTML = '<span class="leg">جاري التحميل…</span>';
-    curLegend.hidden = false;
+  if (!id) {
+    curLegend.hidden = true; curLegend.innerHTML = '';
+    curNote.hidden = true; curAlphaWrap.hidden = true;
     return;
   }
-  const cv = buildLayerCanvas(id);
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAniso;
-  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.66, depthWrite: false });
+  const def = LAYER_DEFS.find(d => d.id === id);
+  const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: layerOpacity, depthWrite: false });
   layerMesh = new THREE.Mesh(new THREE.SphereGeometry(1.05, 96, 64), mat);
   layerMesh.renderOrder = 2;
   layerHolder.add(layerMesh);
+
+  if (def.src) {
+    texLoader.load(def.src, (t) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = maxAniso;
+      if (layerId !== id || !layerMesh) return;
+      mat.map = t; mat.needsUpdate = true;
+    }, undefined, () => {});
+  } else if (!window.__rings) {
+    loadRings().then(() => { if (layerId === id) setLayer(id); }).catch(() => {});
+  } else {
+    const cv = buildLayerCanvas(id);
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = maxAniso;
+    mat.map = t; mat.needsUpdate = true;
+  }
   curLegend.innerHTML = def.legend.map(l => '<span class="leg"><i style="background:' + l.c + '"></i>' + l.t + '</span>').join('');
   curLegend.hidden = false;
+  curNote.textContent = def.note || '';
+  curNote.hidden = !def.note;
+  curAlphaWrap.hidden = false;
 }
+
+curAlpha.addEventListener('input', () => {
+  layerOpacity = +curAlpha.value / 100;
+  if (layerMesh) layerMesh.material.opacity = layerOpacity;
+});
 
 btnCur.addEventListener('click', () => {
   const open = curPanel.hidden;
@@ -781,24 +815,51 @@ function updateCountryLabels() {
   const w = window.innerWidth, h = window.innerHeight;
   const show = countriesOn && st.dist < 11;
   const maxRank = st.dist > 6 ? 3 : (st.dist > 4 ? 4 : (st.dist > 2.6 ? 3 : 2));
+  const dotsOn = show && st.dist < 4.2;
   placedLabels.length = 0;
+  let dots = 0;
   for (const c of countryEls) {
     const facing = c.v.clone().normalize().dot(camDir);
-    if (!show || facing < 0.26 || c.r > maxRank) { c.el.classList.remove('on'); continue; }
-    tmp.copy(c.v).project(camera);
-    if (tmp.z > 1) { c.el.classList.remove('on'); continue; }
-    const x = (tmp.x * 0.5 + 0.5) * w, y = (-tmp.y * 0.5 + 0.5) * h;
-    if (x < 34 || x > w - 34 || y < 96 || y > h - 120) { c.el.classList.remove('on'); continue; }
-    const hw = (c.hw || 30) * 0.5 + 5, hh = 9;
-    let clash = false;
-    for (const q of placedLabels) {
-      if (Math.abs(q[0] - x) < q[2] + hw && Math.abs(q[1] - y) < hh * 2) { clash = true; break; }
+    let x = 0, y = 0, inView = false;
+    if (show && facing > 0.2) {
+      tmp.copy(c.v).project(camera);
+      if (tmp.z <= 1) {
+        x = (tmp.x * 0.5 + 0.5) * w;
+        y = (-tmp.y * 0.5 + 0.5) * h;
+        inView = x >= 30 && x <= w - 30 && y >= 96 && y <= h - 120;
+      }
     }
-    if (clash) { c.el.classList.remove('on'); continue; }
-    placedLabels.push([x, y, hw]);
-    c.el.style.transform = `translate(-50%,-50%) translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
-    c.el.style.opacity = clamp((facing - 0.15) / 0.25, 0, 1) * 0.95;
-    c.el.classList.add('on');
+    let labelOn = false;
+    if (inView && facing >= 0.26 && c.r <= maxRank) {
+      const hw = (c.hw || 30) * 0.5 + 8, hh = 13;
+      let clash = false;
+      for (const q of placedLabels) {
+        if (Math.abs(q[0] - x) < q[2] + hw && Math.abs(q[1] - y) < hh * 2) { clash = true; break; }
+      }
+      if (!clash) {
+        placedLabels.push([x, y, hw]);
+        c.el.style.transform = 'translate(-50%,-50%) translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
+        c.el.style.opacity = clamp((facing - 0.26) / 0.25, 0, 1) * 0.95;
+        c.el.classList.add('on');
+        labelOn = true;
+      }
+    }
+    if (!labelOn) c.el.classList.remove('on');
+
+    // نقطة صغيرة للبلاد اللي اسمها مش ظاهر (بدل ما الأسماء تتراكب)
+    const wantDot = dotsOn && !labelOn && inView && facing >= 0.40 && dots < 40;
+    if (wantDot) {
+      if (!c.dot) {
+        c.dot = document.createElement('div');
+        c.dot.className = 'cdot';
+        countryLayer.appendChild(c.dot);
+      }
+      c.dot.style.transform = 'translate(-50%,-50%) translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
+      c.dot.classList.add('on');
+      dots++;
+    } else if (c.dot) {
+      c.dot.classList.remove('on');
+    }
   }
 }
 
